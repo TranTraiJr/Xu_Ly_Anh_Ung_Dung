@@ -98,3 +98,29 @@ Ablation (50 epoch, mỗi dòng đổi một yếu tố so với cấu hình đ�
 Bỏ SSIM loss giảm 1.08 dB, thêm exposure loss giảm 0.82 dB, bỏ color loss tăng 0.26 dB nên cấu hình cuối (`configs/ours_final.yaml`) không dùng color loss.
 
 Hình minh họa: `results/figures/comparison.png`, `results/figures/training_curves.png`.
+
+## Kiểm tra tổng quát hóa
+
+**LOL-v2 Real (test):** 91/100 ảnh trùng cảnh với LOL v1 (79 ảnh nằm trong tập train của nhóm), nên chỉ dùng 9 ảnh không trùng (`data/LOLv2_clean`, kiểm tra bằng so khớp ảnh thu nhỏ 32×32).
+
+| Phương pháp | PSNR ↑ | SSIM ↑ | LPIPS ↓ | NIQE ↓ |
+|---|---|---|---|---|
+| HE | 13.99 | 0.249 | 0.654 | 10.70 |
+| LIME | 14.78 | 0.262 | 0.650 | 10.29 |
+| Zero-DCE | 16.15 | 0.376 | 0.559 | 10.27 |
+| Ours | 16.83 | 0.438 | 0.506 | 9.37 |
+| Ours + khử nhiễu | **17.24** | **0.630** | **0.417** | **7.69** |
+
+**DICM (64 ảnh thật, không có GT, ánh sáng không đều):**
+
+| Phương pháp | NIQE ↓ | Độ sáng TB | Entropy |
+|---|---|---|---|
+| Input | 4.25 | 0.32 | 6.52 |
+| HE | 3.76 | 0.41 | 7.15 |
+| LIME | 3.92 | 0.58 | 7.16 |
+| Zero-DCE | 5.01 | 0.72 | 5.15 |
+| Ours | **3.75** | 0.61 | 6.72 |
+| Ours + khử nhiễu theo hệ số khuếch đại | 4.50 | 0.61 | 6.70 |
+| Ours + khử nhiễu đều | 5.41 | 0.61 | 6.58 |
+
+Trên ảnh có ánh sáng không đều, khử nhiễu theo hệ số khuếch đại giữ được chi tiết ở vùng sáng nên tốt hơn hẳn khử nhiễu đều (NIQE 4.50 so với 5.41). Hạn chế: model học trên LOL (ảnh rất tối) nên với ảnh vốn đã đủ sáng vẫn tăng sáng quá mức (`results/figures/dicm.png`).

@@ -8,3 +8,4 @@ checkpoints/
 results/images/
 .ipynb_checkpoints/
 logs/
+data/raw/

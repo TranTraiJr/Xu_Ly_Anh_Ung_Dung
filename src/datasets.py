@@ -39,7 +39,7 @@ def lol_pairs(root, split, val_ratio=0.1, seed=42):
     Val set is a fixed random subset of our485.
     """
     if split == "test":
-        sub = "eval15"
+        sub = "eval15" if os.path.isdir(os.path.join(root, "eval15")) else "test"
     else:
         sub = "our485"
     low = list_images(os.path.join(root, sub, "low"))

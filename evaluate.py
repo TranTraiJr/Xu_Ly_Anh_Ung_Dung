@@ -43,6 +43,7 @@ def main():
     ap.add_argument("--out", default="results")
     ap.add_argument("--tag", default="")
     ap.add_argument("--no_lpips", action="store_true")
+    ap.add_argument("--niqe", action="store_true", help="also compute NIQE (no-reference, lower is better)")
     args = ap.parse_args()
 
     device = get_device()
@@ -53,12 +54,19 @@ def main():
     paired = args.folder is None
     if paired:
         items = lol_pairs(args.data_root, args.split)
-        dataset_name = f"LOL-{args.split}"
+        base = os.path.basename(os.path.normpath(args.data_root))
+        dataset_name = f"{base}-{args.split}"
     else:
         items = [(p, None) for p in list_images(args.folder)]
         dataset_name = os.path.basename(os.path.normpath(args.folder))
 
     lp = LPIPSMetric(device) if paired and not args.no_lpips else None
+    niqe = None
+    if args.niqe:
+        import pyiqa
+        import torch
+        niqe_fn = pyiqa.create_metric("niqe", device="cpu")
+        niqe = lambda img: niqe_fn(torch.from_numpy(img.transpose(2, 0, 1))[None].float()).item()
     rows = []
     for method in args.methods:
         fn = build_fn(method, args, device)
@@ -80,6 +88,8 @@ def main():
                     r["lpips"] = lp(out, gt)
             r["mean_bright"], r["contrast"] = brightness_stats(out)
             r["entropy"] = entropy(out)
+            if niqe:
+                r["niqe"] = niqe(out)
             per.append(r)
             if args.save_images:
                 save_rgb(os.path.join(args.out, "images", dataset_name, label, os.path.basename(low_p)), out)
