@@ -59,6 +59,7 @@ python evaluate.py --methods input gamma he clahe lime --save_images
 # huấn luyện
 python train.py --config configs/zerodce.yaml
 python train.py --config configs/ours.yaml
+python train.py --config configs/ours_final.yaml
 
 # đánh giá
 python evaluate.py --methods zerodce ours --ckpt checkpoints/zerodce/best.pth checkpoints/ours/best.pth --save_images
@@ -69,7 +70,7 @@ bash scripts/run_ablation.sh 50
 python scripts/make_figures.py --methods input he lime zerodce ours ours+dn
 
 # demo
-python demo.py --ckpt checkpoints/ours/best.pth
+python demo.py --ckpt checkpoints/ours_final/best.pth
 ```
 
 ## Dữ liệu
@@ -80,6 +81,20 @@ python demo.py --ckpt checkpoints/ours/best.pth
 | Val | LOL `our485` (10%, seed 42) | 48 cặp |
 | Test | LOL `eval15` | 15 cặp |
 
-## Kết quả
+## Kết quả (LOL eval15)
 
-Xem `results/metrics.csv`, `results/ablation/metrics.csv` và `results/figures/`.
+| Phương pháp | PSNR ↑ | SSIM ↑ | LPIPS ↓ | Thời gian/ảnh |
+|---|---|---|---|---|
+| Input | 7.77 | 0.191 | 0.560 | – |
+| Gamma (γ=0.4) | 14.59 | 0.621 | 0.351 | 2 ms |
+| HE | 15.56 | 0.397 | 0.475 | 1 ms |
+| CLAHE | 9.13 | 0.357 | 0.503 | 3 ms |
+| LIME | 16.65 | 0.432 | 0.425 | 2.1 s |
+| Zero-DCE | 17.84 | 0.558 | 0.353 | 50 ms |
+| Ours | 18.64 | 0.653 | **0.286** | 50 ms |
+| Ours + khử nhiễu | **18.83** | **0.722** | 0.307 | 160 ms |
+
+Ablation (50 epoch, mỗi dòng đổi một yếu tố so với cấu hình đầy đủ): xem `results/ablation/metrics.csv`.
+Bỏ SSIM loss giảm 1.08 dB, thêm exposure loss giảm 0.82 dB, bỏ color loss tăng 0.26 dB nên cấu hình cuối (`configs/ours_final.yaml`) không dùng color loss.
+
+Hình minh họa: `results/figures/comparison.png`, `results/figures/training_curves.png`.

@@ -15,7 +15,7 @@ from src.utils import enhance_np, get_device, load_model
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ckpt", default="checkpoints/ours/best.pth")
+    ap.add_argument("--ckpt", default="checkpoints/ours_final/best.pth")
     ap.add_argument("--max_side", type=int, default=1200)
     args = ap.parse_args()
 
