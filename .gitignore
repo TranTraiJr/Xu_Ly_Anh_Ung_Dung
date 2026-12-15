@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+data/*
+!data/README.md
+checkpoints/
+results/images/
+.ipynb_checkpoints/
+logs/

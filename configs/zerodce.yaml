@@ -1,0 +1,21 @@
+# Baseline: original Zero-DCE, only non-reference losses
+name: zerodce
+data_root: data/LOL
+val_ratio: 0.1
+crop: 256
+batch_size: 8
+epochs: 100
+lr: 0.0001
+weight_decay: 0.0001
+n_iter: 8
+seed: 42
+workers: 2
+device: auto
+loss:
+  w_spa: 1.0
+  w_exp: 10.0
+  w_col: 5.0
+  w_tv: 200.0
+  w_l1: 0.0
+  w_ssim: 0.0
+  exp_level: 0.6
