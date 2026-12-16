@@ -58,23 +58,27 @@ class IlluminationSmoothLoss(nn.Module):
         return h_tv + w_tv
 
 
-def _gaussian_window(size=11, sigma=1.5, channels=3, device="cpu"):
+def _gaussian_1d(size=11, sigma=1.5, device="cpu"):
     x = torch.arange(size, dtype=torch.float32, device=device) - size // 2
     g = torch.exp(-x ** 2 / (2 * sigma ** 2))
-    g = g / g.sum()
-    w = g[:, None] @ g[None, :]
-    return w.expand(channels, 1, size, size).contiguous()
+    return g / g.sum()
+
+
+def _blur(x, g):
+    # separable gaussian: one horizontal and one vertical 1D pass
+    c, k = x.shape[1], g.numel()
+    gh = g.view(1, 1, 1, k).expand(c, 1, 1, k)
+    gv = g.view(1, 1, k, 1).expand(c, 1, k, 1)
+    x = F.conv2d(x, gh, padding=(0, k // 2), groups=c)
+    return F.conv2d(x, gv, padding=(k // 2, 0), groups=c)
 
 
 def ssim_torch(x, y, size=11, sigma=1.5):
-    c = x.shape[1]
-    w = _gaussian_window(size, sigma, c, x.device)
-    pad = size // 2
-    mu_x = F.conv2d(x, w, padding=pad, groups=c)
-    mu_y = F.conv2d(y, w, padding=pad, groups=c)
-    sxx = F.conv2d(x * x, w, padding=pad, groups=c) - mu_x ** 2
-    syy = F.conv2d(y * y, w, padding=pad, groups=c) - mu_y ** 2
-    sxy = F.conv2d(x * y, w, padding=pad, groups=c) - mu_x * mu_y
+    g = _gaussian_1d(size, sigma, x.device)
+    mu_x, mu_y = _blur(x, g), _blur(y, g)
+    sxx = _blur(x * x, g) - mu_x ** 2
+    syy = _blur(y * y, g) - mu_y ** 2
+    sxy = _blur(x * y, g) - mu_x * mu_y
     C1, C2 = 0.01 ** 2, 0.03 ** 2
     s = ((2 * mu_x * mu_y + C1) * (2 * sxy + C2)) / ((mu_x ** 2 + mu_y ** 2 + C1) * (sxx + syy + C2))
     return s.mean()
@@ -200,7 +204,9 @@ class RestorationLoss(nn.Module):
         if self.w["ssim"] > 0:
             t["ssim"] = 1 - ssim_torch(out, gt)
         if self.vgg is not None:
-            t["vgg"] = self.vgg(out, gt)
+            # VGG in half precision on GPU: ~3x faster on T4, accuracy is fine for a loss
+            with torch.autocast("cuda", enabled=out.is_cuda):
+                t["vgg"] = self.vgg(out, gt).float()
         if self.w["angle"] > 0:
             t["angle"] = color_angle_loss(out, gt)
         if self.w["stat"] > 0:

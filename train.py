@@ -41,6 +41,37 @@ def validate(model, loader, device, lp):
     return float(np.mean(ps)), float(np.mean(ss)), float(np.mean(ls))
 
 
+def profile(cfg, model, fwd, criterion, loader, device, use_amp, n=30):
+    """Time each part of one training step (used to find the bottleneck)."""
+    def sync():
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+    batches = []
+    it = iter(loader)
+    t = time.time()
+    for _ in range(n):
+        batches.append(next(it))
+    print(f"data      {(time.time() - t) / n * 1000:7.1f} ms/batch", flush=True)
+    low, high, _ = batches[0]
+    low, high = low.to(device), high.to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-5)
+    for name, use_loss in (("model fwd+bwd (L1 only)", False), ("model + full loss", True)):
+        for amp in sorted({False, use_amp}):
+            for k in range(n + 5):
+                if k == 5:
+                    sync()
+                    t = time.time()
+                with torch.autocast("cuda", enabled=amp):
+                    out, L = fwd(low)
+                loss = criterion(out.float(), high, L.float())[0] if use_loss else (out.float() - high).abs().mean()
+                opt.zero_grad()
+                loss.backward()
+                opt.step()
+            sync()
+            print(f"{name:24s} amp={amp}: {(time.time() - t) / n * 1000:7.1f} ms/iter", flush=True)
+
+
 def lr_at(it, cfg):
     warm = cfg.get("warmup", 1000)
     if it < warm:
@@ -58,6 +89,7 @@ def main():
 
     cfg = load_config(args.config, args.set)
     set_seed(cfg.get("seed", 42))
+    torch.backends.cudnn.benchmark = True
     device = get_device(cfg.get("device", "auto"))
     out_dir = ensure_dir(os.path.join(cfg.get("out_dir", "checkpoints"), cfg["name"]))
     print(f"[{cfg['name']}] device={device}", flush=True)
@@ -90,6 +122,10 @@ def main():
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
     lp = LPIPSMetric(device)
 
+    if cfg.get("profile"):
+        profile(cfg, model, fwd, criterion, train_loader, device, use_amp)
+        return
+
     it, best = 0, -1e9
     log_path = os.path.join(out_dir, "log.csv")
     if args.resume:
@@ -104,6 +140,8 @@ def main():
             csv.writer(f).writerow(["iter", "loss", "val_psnr", "val_ssim", "val_lpips", "score", "lr", "sec"])
 
     ema_decay = cfg.get("ema", 0.999)
+    ema_params = list(ema.parameters())
+    model_params = [p.detach() for p in model.parameters()]
     t0, run_loss = time.time(), []
     model.train()
     while it < cfg["iters"]:
@@ -124,10 +162,8 @@ def main():
             scaler.update()
             with torch.no_grad():
                 d = min(ema_decay, (1 + it) / (10 + it))
-                for pe, pm in zip(ema.parameters(), model.parameters()):
-                    pe.mul_(d).add_(pm.detach(), alpha=1 - d)
-                for be, bm in zip(ema.buffers(), model.buffers()):
-                    be.copy_(bm)
+                torch._foreach_mul_(ema_params, d)
+                torch._foreach_add_(ema_params, model_params, alpha=1 - d)
             run_loss.append(loss.item())
             it += 1
 
