@@ -20,7 +20,7 @@ KAGGLE = os.path.join(ROOT, ".venv", "bin", "kaggle")
 CODE_SLUG = "xlaud-code"
 KERNEL_SLUG = "xlaud-train"
 DATA_SOURCES = ["soumikrakshit/lol-dataset", "tanhyml/lol-v2-dataset"]
-INCLUDE = ["train.py", "src", "configs", "weights"]
+INCLUDE = ["train.py", "src", "configs", "weights", "resume"]
 
 
 def kaggle(*args, check=True):
@@ -46,6 +46,8 @@ def push_code(user, msg):
     arc = os.path.join(stage, "project.tar.gz")
     with tarfile.open(arc, "w:gz") as tar:
         for item in INCLUDE:
+            if not os.path.exists(os.path.join(ROOT, item)):
+                continue
             tar.add(os.path.join(ROOT, item), arcname=f"project/{item}",
                     filter=lambda t: None if "__pycache__" in t.name else t)
         tar.add(os.path.dirname(lpips.__file__), arcname="project/vendor/lpips",

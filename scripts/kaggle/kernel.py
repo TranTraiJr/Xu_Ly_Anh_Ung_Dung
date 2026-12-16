@@ -81,7 +81,12 @@ def main():
 
     subprocess.run(["nvidia-smi"], check=False)
     for cfg, *sets in RUNS:
-        cmd = [sys.executable, "train.py", "--config", cfg, "--set", "out_dir=/kaggle/working/checkpoints", *sets]
+        extra = []
+        for a in [a for a in sets if a.startswith("resume=")]:
+            sets.remove(a)
+            extra = ["--resume", a.split("=", 1)[1]]
+        cmd = [sys.executable, "train.py", "--config", cfg, *extra,
+               "--set", "out_dir=/kaggle/working/checkpoints", *sets]
         print(">>", " ".join(cmd), flush=True)
         subprocess.run(cmd, check=True)
 

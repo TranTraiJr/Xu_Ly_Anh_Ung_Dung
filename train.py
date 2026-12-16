@@ -14,6 +14,7 @@ import copy
 import csv
 import math
 import os
+import shutil
 import time
 
 import numpy as np
@@ -70,6 +71,16 @@ def profile(cfg, model, fwd, criterion, loader, device, use_amp, n=30):
                 opt.step()
             sync()
             print(f"{name:24s} amp={amp}: {(time.time() - t) / n * 1000:7.1f} ms/iter", flush=True)
+
+
+def ram_gb():
+    """Resident memory of this process and its data loader workers."""
+    try:
+        import psutil
+        p = psutil.Process()
+        return (p.memory_info().rss + sum(c.memory_info().rss for c in p.children(recursive=True))) / 1e9
+    except Exception:
+        return float("nan")
 
 
 def lr_at(it, cfg):
@@ -135,6 +146,12 @@ def main():
         opt.load_state_dict(ck["opt"])
         it, best = ck["iter"], ck.get("best", best)
         print(f"resumed at iter {it}", flush=True)
+        old_log = os.path.join(os.path.dirname(args.resume), "log.csv")
+        if not os.path.exists(log_path) and os.path.exists(old_log):
+            shutil.copy(old_log, log_path)
+        old_best = os.path.join(os.path.dirname(args.resume), "best.pth")
+        if not os.path.exists(os.path.join(out_dir, "best.pth")) and os.path.exists(old_best):
+            shutil.copy(old_best, os.path.join(out_dir, "best.pth"))
     else:
         with open(log_path, "w", newline="") as f:
             csv.writer(f).writerow(["iter", "loss", "val_psnr", "val_ssim", "val_lpips", "score", "lr", "sec"])
@@ -169,7 +186,7 @@ def main():
 
             if it % cfg.get("log_every", 200) == 0:
                 print(f"it {it} loss {np.mean(run_loss[-200:]):.4f} lr {lr_at(it, cfg):.2e} "
-                      f"({time.time() - t0:.0f}s)", flush=True)
+                      f"({time.time() - t0:.0f}s, ram {ram_gb():.1f} GB)", flush=True)
 
             if it % cfg["val_every"] == 0 or it == cfg["iters"]:
                 vp, vs, vl = validate(ema, val_loader, device, lp)
