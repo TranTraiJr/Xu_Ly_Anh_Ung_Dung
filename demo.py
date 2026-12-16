@@ -3,12 +3,14 @@
     python demo.py --ckpt checkpoints/ours/best.pth
 """
 import argparse
+import os
 
 import cv2
 import gradio as gr
 import numpy as np
 
 from src.classical import clahe, histogram_equalization, lime
+from src.datasets import list_images
 from src.denoise import guided_denoise
 from src.utils import enhance_np, get_device, load_model
 
@@ -17,6 +19,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", default="checkpoints/ours_final/best.pth")
     ap.add_argument("--max_side", type=int, default=1200)
+    ap.add_argument("--samples", default="samples")
     args = ap.parse_args()
 
     device = get_device()
@@ -41,7 +44,7 @@ def main():
         with gr.Row():
             inp = gr.Image(label="Ảnh đầu vào", type="numpy")
             with gr.Column():
-                dn = gr.Checkbox(value=True, label="Khử nhiễu theo độ sáng")
+                dn = gr.Checkbox(value=True, label="Khử nhiễu theo hệ số khuếch đại")
                 st = gr.Slider(3, 20, value=10, step=1, label="Độ mạnh khử nhiễu")
                 btn = gr.Button("Tăng cường")
         with gr.Row():
@@ -49,6 +52,9 @@ def main():
             o2 = gr.Image(label="CLAHE")
             o3 = gr.Image(label="LIME")
             o4 = gr.Image(label="Ours")
+        samples = list_images(args.samples) if os.path.isdir(args.samples) else []
+        if samples:
+            gr.Examples(examples=[[p] for p in samples], inputs=inp, label="Ảnh mẫu")
         btn.click(run, [inp, dn, st], [o1, o2, o3, o4])
     app.launch()
 
