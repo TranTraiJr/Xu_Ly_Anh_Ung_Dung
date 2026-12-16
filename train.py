@@ -63,7 +63,8 @@ def main():
     print(f"[{cfg['name']}] device={device}", flush=True)
 
     train_set = PairDataset(cfg["train_roots"], "train", crop=cfg["crop"], val_ratio=cfg["val_ratio"],
-                            cache=cfg.get("cache", False))
+                            cache=cfg.get("cache", False), p_identity=cfg.get("p_identity", 0.0),
+                            exposure=cfg.get("exposure"))
     val_set = PairDataset(cfg["train_roots"], "val", val_ratio=cfg["val_ratio"])
     train_loader = DataLoader(train_set, batch_size=cfg["batch_size"], shuffle=True, drop_last=True,
                               num_workers=cfg.get("workers", 4), pin_memory=device.type == "cuda",
@@ -79,6 +80,10 @@ def main():
     print(f"params={n_params}", flush=True)
 
     criterion = RestorationLoss(**cfg["loss"]).to(device)
+    # use every GPU for the forward pass (Kaggle gives 2x T4)
+    fwd = torch.nn.DataParallel(model) if device.type == "cuda" and torch.cuda.device_count() > 1 else model
+    if fwd is not model:
+        print(f"DataParallel on {torch.cuda.device_count()} GPUs", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], betas=(0.9, 0.99),
                             weight_decay=cfg.get("weight_decay", 1e-4))
     use_amp = device.type == "cuda" and cfg.get("amp", True)
@@ -109,7 +114,7 @@ def main():
             for g in opt.param_groups:
                 g["lr"] = lr_at(it, cfg)
             with torch.autocast("cuda", enabled=use_amp):
-                out, L = model(low)
+                out, L = fwd(low)
             loss, _ = criterion(out.float(), high, None if L is None else L.float())
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()

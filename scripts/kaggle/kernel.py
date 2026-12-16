@@ -66,7 +66,7 @@ def main():
     os.environ["PYTHONPATH"] = os.path.join(WORK, "vendor") + os.pathsep + WORK
 
     # LOL v1
-    our485 = os.path.dirname(find_one("/kaggle/input/**/our485/low"))
+    our485 = os.path.dirname(os.path.dirname(find_one("/kaggle/input/**/our485/low")))
     os.makedirs("data", exist_ok=True)
     if not os.path.exists("data/LOL"):
         os.symlink(our485, "data/LOL")

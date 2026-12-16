@@ -169,6 +169,17 @@ def luminance_stats_loss(x, y, patch=32):
     return F.l1_loss(mx, my) + F.l1_loss(sx, sy)
 
 
+def chroma_loss(x, y):
+    """L1 on the Cb, Cr channels (YCbCr): directly penalises washed out or
+    over saturated colors, which the angle loss only sees indirectly."""
+    def cbcr(t):
+        r, g, b = t[:, 0], t[:, 1], t[:, 2]
+        cb = -0.168736 * r - 0.331264 * g + 0.5 * b
+        cr = 0.5 * r - 0.418688 * g - 0.081312 * b
+        return torch.stack([cb, cr], 1)
+    return F.l1_loss(cbcr(x), cbcr(y))
+
+
 def illumination_tv(L):
     if L is None:
         return None
@@ -176,9 +187,10 @@ def illumination_tv(L):
 
 
 class RestorationLoss(nn.Module):
-    def __init__(self, w_char=1.0, w_ssim=0.5, w_vgg=0.1, w_angle=0.5, w_stat=0.5, w_tvL=0.01):
+    def __init__(self, w_char=1.0, w_ssim=0.5, w_vgg=0.1, w_angle=0.5, w_stat=0.5, w_tvL=0.01, w_chroma=0.0):
         super().__init__()
-        self.w = dict(char=w_char, ssim=w_ssim, vgg=w_vgg, angle=w_angle, stat=w_stat, tvL=w_tvL)
+        self.w = dict(char=w_char, ssim=w_ssim, vgg=w_vgg, angle=w_angle, stat=w_stat, tvL=w_tvL,
+                      chroma=w_chroma)
         self.vgg = VGGPerceptual() if w_vgg > 0 else None
 
     def forward(self, out, gt, L=None):
@@ -193,6 +205,8 @@ class RestorationLoss(nn.Module):
             t["angle"] = color_angle_loss(out, gt)
         if self.w["stat"] > 0:
             t["stat"] = luminance_stats_loss(out, gt)
+        if self.w["chroma"] > 0:
+            t["chroma"] = chroma_loss(out, gt)
         if self.w["tvL"] > 0 and L is not None:
             t["tvL"] = illumination_tv(L)
         total = sum(self.w[k] * v for k, v in t.items())

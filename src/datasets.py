@@ -101,13 +101,18 @@ class PairDataset(Dataset):
     """
 
     def __init__(self, roots, split="train", crop=256, val_ratio=0.1, seed=42,
-                 cache=False, repeat=1):
+                 cache=False, repeat=1, p_identity=0.0, exposure=None):
         if isinstance(roots, str):
             roots = [roots]
         self.pairs = multi_pairs(roots, split, val_ratio, seed)
         self.train = split == "train"
         self.crop = crop
         self.repeat = repeat if self.train else 1
+        # p_identity: share of samples where the input is the ground truth
+        # itself, teaches the model to leave well exposed images alone.
+        # exposure: (lo, hi) random gain on the low image.
+        self.p_identity = p_identity if self.train else 0.0
+        self.exposure = exposure if self.train else None
         self.cache = {}
         if cache:
             for i, (lp, hp) in enumerate(self.pairs):
@@ -127,6 +132,10 @@ class PairDataset(Dataset):
             low, high = augment(low, high, self.crop)
         low = low.astype(np.float32) / 255.0
         high = high.astype(np.float32) / 255.0
+        if self.train and random.random() < self.p_identity:
+            low = high.copy()
+        elif self.exposure is not None:
+            low = np.clip(low * random.uniform(*self.exposure), 0, 1)
         return to_tensor(low), to_tensor(high), os.path.basename(low_p)
 
 
