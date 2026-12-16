@@ -37,11 +37,26 @@ def load_config(path, overrides=None):
     return cfg
 
 
+def build_model(cfg):
+    arch = cfg.get("arch", "dce")
+    if arch == "dce":
+        from src.models.dce_net import DCENet
+        return DCENet(n_iter=cfg.get("n_iter", 8))
+    if arch == "retinex_unet":
+        from src.models.retinex_unet import RetinexUNet
+        m = cfg.get("model", {})
+        return RetinexUNet(nf=m.get("nf", 32), blocks=tuple(m.get("blocks", (2, 2, 2))),
+                           mid_blocks=m.get("mid_blocks", 2), use_prior=m.get("use_prior", True))
+    raise ValueError(arch)
+
+
 def load_model(ckpt_path, device):
-    from src.models.dce_net import DCENet
-    ckpt = torch.load(ckpt_path, map_location="cpu")
-    model = DCENet(n_iter=ckpt.get("n_iter", 8))
-    model.load_state_dict(ckpt["model"])
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    cfg = ckpt.get("cfg", {"arch": "dce", "n_iter": ckpt.get("n_iter", 8)})
+    if "arch" not in cfg:
+        cfg = dict(cfg, arch="dce", n_iter=ckpt.get("n_iter", 8))
+    model = build_model(cfg)
+    model.load_state_dict(ckpt.get("ema", ckpt["model"]))
     return model.to(device).eval()
 
 

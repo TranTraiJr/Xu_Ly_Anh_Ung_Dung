@@ -9,12 +9,13 @@ import argparse
 import os
 import time
 
+import numpy as np
 import pandas as pd
 
 from src.classical import METHODS
 from src.datasets import list_images, lol_pairs, read_rgb, save_rgb
 from src.denoise import guided_denoise
-from src.metrics import LPIPSMetric, brightness_stats, entropy, psnr, ssim
+from src.metrics import LPIPSMetric, brightness_stats, colorfulness, entropy, levels, psnr, ssim
 from src.utils import enhance_np, get_device, load_model
 
 
@@ -75,7 +76,7 @@ def main():
         for low_p, gt_p in items:
             low = read_rgb(low_p)
             t0 = time.time()
-            out = fn(low)
+            out = np.clip(fn(low), 0, 1).astype(np.float32)
             if args.denoise:
                 out = guided_denoise(out, low, strength=args.denoise_strength, uniform=args.denoise_uniform)
             dt = time.time() - t0
@@ -88,6 +89,8 @@ def main():
                     r["lpips"] = lp(out, gt)
             r["mean_bright"], r["contrast"] = brightness_stats(out)
             r["entropy"] = entropy(out)
+            r["colorful"] = colorfulness(out)
+            r["p1"], r["p99"] = levels(out)
             if niqe:
                 r["niqe"] = niqe(out)
             per.append(r)

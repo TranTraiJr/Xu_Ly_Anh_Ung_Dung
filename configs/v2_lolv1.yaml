@@ -1,0 +1,32 @@
+# Retinex-guided U-Net, LOL v1 protocol: train our485 (90%), test eval15
+name: v2_lolv1
+arch: retinex_unet
+model:
+  nf: 32
+  blocks: [2, 2, 2]
+  mid_blocks: 2
+  use_prior: true
+train_roots: [data/LOL]
+val_ratio: 0.1
+crop: 256
+batch_size: 8
+iters: 60000
+lr: 0.0002
+lr_min: 0.000001
+warmup: 1000
+weight_decay: 0.0001
+ema: 0.999
+val_every: 2000
+log_every: 200
+amp: true
+cache: true
+workers: 4
+seed: 42
+device: auto
+loss:
+  w_char: 1.0
+  w_ssim: 0.5
+  w_vgg: 0.1
+  w_angle: 0.5
+  w_stat: 0.5
+  w_tvL: 0.01

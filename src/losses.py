@@ -4,6 +4,8 @@ Non-reference losses follow Zero-DCE: spatial consistency, exposure control,
 color constancy and illumination smoothness. On top of that we add a
 supervised term (L1 + SSIM) because LOL provides paired ground truth.
 """
+import os
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -108,3 +110,90 @@ class TotalLoss(nn.Module):
 
         total = sum(self.w[k] * v for k, v in terms.items())
         return total, {k: v.item() for k, v in terms.items()}
+
+
+# ---------------------------------------------------------------------------
+# Losses for the Retinex-guided U-Net (supervised restoration)
+# ---------------------------------------------------------------------------
+WEIGHTS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "weights")
+
+
+def charbonnier(x, y, eps=1e-3):
+    return torch.sqrt((x - y) ** 2 + eps ** 2).mean()
+
+
+class VGGPerceptual(nn.Module):
+    """L1 distance between VGG16 features (relu1_2, relu2_2, relu3_3).
+
+    Weights are loaded from weights/vgg16_relu3_3.pth (first 16 layers of the
+    ImageNet VGG16) so no download is needed at train time.
+    """
+
+    def __init__(self, layer_weights=(1.0, 1.0, 1.0)):
+        super().__init__()
+        from torchvision.models import vgg16
+        feats = vgg16(weights=None).features[:16]
+        feats.load_state_dict(torch.load(os.path.join(WEIGHTS_DIR, "vgg16_relu3_3.pth"), map_location="cpu"))
+        self.slices = nn.ModuleList([feats[:4], feats[4:9], feats[9:16]])
+        for p in self.parameters():
+            p.requires_grad = False
+        self.lw = layer_weights
+        self.register_buffer("mean", torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1))
+        self.register_buffer("std", torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1))
+
+    def forward(self, x, y):
+        x = (x - self.mean) / self.std
+        y = (y - self.mean) / self.std
+        loss = 0
+        for w, s in zip(self.lw, self.slices):
+            x, y = s(x), s(y)
+            loss = loss + w * F.l1_loss(x, y)
+        return loss
+
+
+def color_angle_loss(x, y, eps=1e-6):
+    """1 - cos(angle) between RGB vectors per pixel: penalises hue/saturation
+    errors independently of brightness."""
+    cos = (x * y).sum(1) / (x.norm(dim=1) * y.norm(dim=1) + eps)
+    return (1 - cos.clamp(-1, 1)).mean()
+
+
+def luminance_stats_loss(x, y, patch=32):
+    """Match local mean and std of luminance: keeps blacks black, whites white
+    and local contrast close to the ground truth."""
+    wts = torch.tensor([0.299, 0.587, 0.114], device=x.device).view(1, 3, 1, 1)
+    lx, ly = (x * wts).sum(1, keepdim=True), (y * wts).sum(1, keepdim=True)
+    mx, my = F.avg_pool2d(lx, patch), F.avg_pool2d(ly, patch)
+    sx = (F.avg_pool2d(lx ** 2, patch) - mx ** 2).clamp(min=0).add(1e-6).sqrt()
+    sy = (F.avg_pool2d(ly ** 2, patch) - my ** 2).clamp(min=0).add(1e-6).sqrt()
+    return F.l1_loss(mx, my) + F.l1_loss(sx, sy)
+
+
+def illumination_tv(L):
+    if L is None:
+        return None
+    return (L[:, :, 1:] - L[:, :, :-1]).abs().mean() + (L[:, :, :, 1:] - L[:, :, :, :-1]).abs().mean()
+
+
+class RestorationLoss(nn.Module):
+    def __init__(self, w_char=1.0, w_ssim=0.5, w_vgg=0.1, w_angle=0.5, w_stat=0.5, w_tvL=0.01):
+        super().__init__()
+        self.w = dict(char=w_char, ssim=w_ssim, vgg=w_vgg, angle=w_angle, stat=w_stat, tvL=w_tvL)
+        self.vgg = VGGPerceptual() if w_vgg > 0 else None
+
+    def forward(self, out, gt, L=None):
+        t = {}
+        if self.w["char"] > 0:
+            t["char"] = charbonnier(out, gt)
+        if self.w["ssim"] > 0:
+            t["ssim"] = 1 - ssim_torch(out, gt)
+        if self.vgg is not None:
+            t["vgg"] = self.vgg(out, gt)
+        if self.w["angle"] > 0:
+            t["angle"] = color_angle_loss(out, gt)
+        if self.w["stat"] > 0:
+            t["stat"] = luminance_stats_loss(out, gt)
+        if self.w["tvL"] > 0 and L is not None:
+            t["tvL"] = illumination_tv(L)
+        total = sum(self.w[k] * v for k, v in t.items())
+        return total, {k: v.item() for k, v in t.items()}

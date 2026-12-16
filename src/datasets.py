@@ -17,6 +17,13 @@ def read_rgb(path):
     return cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
 
 
+def read_rgb_u8(path):
+    img = cv2.imread(path, cv2.IMREAD_COLOR)
+    if img is None:
+        raise FileNotFoundError(path)
+    return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+
 def save_rgb(path, img):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     img = np.clip(img * 255.0 + 0.5, 0, 255).astype(np.uint8)
@@ -32,21 +39,27 @@ def to_tensor(img):
     return torch.from_numpy(np.ascontiguousarray(img.transpose(2, 0, 1)))
 
 
-def lol_pairs(root, split, val_ratio=0.1, seed=42):
-    """Return list of (low_path, high_path).
-
-    LOL v1 layout: root/our485/{low,high}, root/eval15/{low,high}.
-    Val set is a fixed random subset of our485.
-    """
+def _sub_dir(root, split):
+    """LOL v1 uses our485/eval15, LOL-v2 uses train/test."""
     if split == "test":
-        sub = "eval15" if os.path.isdir(os.path.join(root, "eval15")) else "test"
-    else:
-        sub = "our485"
+        return "eval15" if os.path.isdir(os.path.join(root, "eval15")) else "test"
+    return "our485" if os.path.isdir(os.path.join(root, "our485")) else "train"
+
+
+def lol_pairs(root, split, val_ratio=0.1, seed=42):
+    """Return list of (low_path, high_path) for one dataset root.
+
+    split: train / val / test. Val is a fixed random subset of the train folder.
+    """
+    sub = _sub_dir(root, split)
     low = list_images(os.path.join(root, sub, "low"))
     high_dir = os.path.join(root, sub, "high")
     pairs = [(p, os.path.join(high_dir, os.path.basename(p))) for p in low]
     if not pairs:
         raise RuntimeError(f"No images found in {root}/{sub}, check data path")
+    missing = [h for _, h in pairs if not os.path.exists(h)]
+    if missing:
+        raise RuntimeError(f"{len(missing)} low images without ground truth, e.g. {missing[0]}")
 
     if split in ("train", "val"):
         rng = random.Random(seed)
@@ -58,42 +71,67 @@ def lol_pairs(root, split, val_ratio=0.1, seed=42):
     return pairs
 
 
-class LOLDataset(Dataset):
-    def __init__(self, root, split="train", crop=256, val_ratio=0.1, seed=42):
-        self.pairs = lol_pairs(root, split, val_ratio, seed)
+def multi_pairs(roots, split, val_ratio=0.1, seed=42):
+    pairs = []
+    for r in roots:
+        pairs += lol_pairs(r, split, val_ratio, seed)
+    return pairs
+
+
+def augment(low, high, crop):
+    h, w = low.shape[:2]
+    c = min(crop, h, w)
+    y = random.randint(0, h - c)
+    x = random.randint(0, w - c)
+    low, high = low[y:y + c, x:x + c], high[y:y + c, x:x + c]
+    if random.random() < 0.5:
+        low, high = low[:, ::-1], high[:, ::-1]
+    if random.random() < 0.5:
+        low, high = low[::-1], high[::-1]
+    k = random.randint(0, 3)
+    if k:
+        low, high = np.rot90(low, k), np.rot90(high, k)
+    return low, high
+
+
+class PairDataset(Dataset):
+    """Paired low/high images from one or more LOL-style roots.
+
+    cache=True keeps uint8 images in RAM (LOL v1 ~0.7 GB, LOL-v2 ~2.5 GB).
+    """
+
+    def __init__(self, roots, split="train", crop=256, val_ratio=0.1, seed=42,
+                 cache=False, repeat=1):
+        if isinstance(roots, str):
+            roots = [roots]
+        self.pairs = multi_pairs(roots, split, val_ratio, seed)
         self.train = split == "train"
         self.crop = crop
+        self.repeat = repeat if self.train else 1
+        self.cache = {}
+        if cache:
+            for i, (lp, hp) in enumerate(self.pairs):
+                self.cache[i] = (read_rgb_u8(lp), read_rgb_u8(hp))
 
     def __len__(self):
-        return len(self.pairs)
+        return len(self.pairs) * self.repeat
 
     def __getitem__(self, i):
+        i = i % len(self.pairs)
         low_p, high_p = self.pairs[i]
-        low, high = read_rgb(low_p), read_rgb(high_p)
-
+        if i in self.cache:
+            low, high = self.cache[i]
+        else:
+            low, high = read_rgb_u8(low_p), read_rgb_u8(high_p)
         if self.train:
-            h, w = low.shape[:2]
-            c = min(self.crop, h, w)
-            y = random.randint(0, h - c)
-            x = random.randint(0, w - c)
-            low, high = low[y:y + c, x:x + c], high[y:y + c, x:x + c]
-            if random.random() < 0.5:
-                low, high = low[:, ::-1], high[:, ::-1]
-            if random.random() < 0.5:
-                low, high = low[::-1], high[::-1]
-
+            low, high = augment(low, high, self.crop)
+        low = low.astype(np.float32) / 255.0
+        high = high.astype(np.float32) / 255.0
         return to_tensor(low), to_tensor(high), os.path.basename(low_p)
 
 
-class FolderDataset(Dataset):
-    """Unpaired images (e.g. DICM, LIME, own photos), no ground truth."""
+class LOLDataset(PairDataset):
+    """Kept for the old Zero-DCE configs."""
 
-    def __init__(self, folder):
-        self.files = list_images(folder)
-
-    def __len__(self):
-        return len(self.files)
-
-    def __getitem__(self, i):
-        img = read_rgb(self.files[i])
-        return to_tensor(img), os.path.basename(self.files[i])
+    def __init__(self, root, split="train", crop=256, val_ratio=0.1, seed=42):
+        super().__init__([root], split, crop, val_ratio, seed)

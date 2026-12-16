@@ -9,7 +9,7 @@ mkdir -p logs
 run() {  # name, overrides...
   local name=$1; shift
   echo ">> $name"
-  $PY train.py --config configs/ours.yaml --set name=abl_$name epochs=$EP workers=0 "$@" > logs/abl_$name.log 2>&1
+  $PY train_dce.py --config configs/ours.yaml --set name=abl_$name epochs=$EP workers=0 "$@" > logs/abl_$name.log 2>&1
   $PY evaluate.py --methods abl_$name --ckpt checkpoints/abl_$name/best.pth --out results/ablation --no_lpips | tail -2
 }
 

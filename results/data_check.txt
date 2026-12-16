@@ -1,0 +1,6 @@
+LOL v1 eval15 vs LOL v1 our485: 0/15 overlap []
+LOL v1 eval15 vs LOLv2 real train: 1/15 overlap ['79.png']
+LOL v1 eval15 vs LOLv2 syn train: 0/15 overlap []
+LOLv2 real test vs LOLv2 real train: 0/100 overlap []
+LOLv2 real test vs LOLv2 syn train: 0/100 overlap []
+LOLv2 real test vs LOL v1 our485: 91/100 overlap ['00690.png', '00691.png', '00692.png', '00693.png', '00694.png', '00695.png', '00696.png', '00697.png']

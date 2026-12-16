@@ -1,101 +1,154 @@
-"""Train DCE-Net on LOL.
+"""Train the Retinex-guided U-Net.
 
-    python train.py --config configs/ours.yaml
-    python train.py --config configs/zerodce.yaml --set epochs=5 name=debug
+    python train.py --config configs/v2_lolv1.yaml
+    python train.py --config configs/v2_lolv1.yaml --set iters=500 val_every=250 name=smoke
+    python train.py --config configs/v2_lolv1.yaml --resume checkpoints/v2_lolv1/last.pth
+
+Iteration based (not epoch based) so runs on different datasets are easy to
+compare. Keeps an EMA copy of the weights, which is what gets evaluated.
+Checkpoint selection: score = PSNR - 20 * LPIPS on the validation set, so a
+blurry "average" output with high PSNR does not win.
 """
 import argparse
+import copy
 import csv
+import math
 import os
 import time
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
-from tqdm import tqdm
 
-from src.datasets import LOLDataset
-from src.losses import TotalLoss
-from src.metrics import psnr, ssim
-from src.models.dce_net import DCENet, count_params
-from src.utils import ensure_dir, get_device, load_config, set_seed
+from src.datasets import PairDataset
+from src.losses import RestorationLoss
+from src.metrics import LPIPSMetric, psnr, ssim
+from src.utils import build_model, ensure_dir, get_device, load_config, set_seed
 
 
-def evaluate(model, loader, device):
+@torch.no_grad()
+def validate(model, loader, device, lp):
     model.eval()
-    ps, ss = [], []
-    with torch.no_grad():
-        for low, high, _ in loader:
-            out, _ = model(low.to(device))
-            out = out[0].permute(1, 2, 0).cpu().numpy()
-            gt = high[0].permute(1, 2, 0).numpy()
-            ps.append(psnr(out, gt))
-            ss.append(ssim(out, gt))
-    model.train()
-    return float(np.mean(ps)), float(np.mean(ss))
+    ps, ss, ls = [], [], []
+    for low, high, _ in loader:
+        low, high = low.to(device), high.to(device)
+        out, _ = model(low)
+        ls.append(lp.batch(out, high))
+        o = out[0].permute(1, 2, 0).cpu().numpy()
+        g = high[0].permute(1, 2, 0).cpu().numpy()
+        ps.append(psnr(o, g))
+        ss.append(ssim(o, g))
+    return float(np.mean(ps)), float(np.mean(ss)), float(np.mean(ls))
+
+
+def lr_at(it, cfg):
+    warm = cfg.get("warmup", 1000)
+    if it < warm:
+        return cfg["lr"] * (it + 1) / warm
+    t = (it - warm) / max(1, cfg["iters"] - warm)
+    return cfg["lr_min"] + 0.5 * (cfg["lr"] - cfg["lr_min"]) * (1 + math.cos(math.pi * t))
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
-    ap.add_argument("--set", nargs="*", default=[], help="override config, e.g. epochs=10")
+    ap.add_argument("--set", nargs="*", default=[])
+    ap.add_argument("--resume", default=None)
     args = ap.parse_args()
 
     cfg = load_config(args.config, args.set)
     set_seed(cfg.get("seed", 42))
     device = get_device(cfg.get("device", "auto"))
-    name = cfg["name"]
-    out_dir = ensure_dir(os.path.join(cfg.get("out_dir", "checkpoints"), name))
-    print(f"[{name}] device={device}")
+    out_dir = ensure_dir(os.path.join(cfg.get("out_dir", "checkpoints"), cfg["name"]))
+    print(f"[{cfg['name']}] device={device}", flush=True)
 
-    train_set = LOLDataset(cfg["data_root"], "train", crop=cfg["crop"], val_ratio=cfg["val_ratio"])
-    val_set = LOLDataset(cfg["data_root"], "val", val_ratio=cfg["val_ratio"])
-    train_loader = DataLoader(train_set, batch_size=cfg["batch_size"], shuffle=True,
-                              num_workers=cfg.get("workers", 2), drop_last=True)
+    train_set = PairDataset(cfg["train_roots"], "train", crop=cfg["crop"], val_ratio=cfg["val_ratio"],
+                            cache=cfg.get("cache", False))
+    val_set = PairDataset(cfg["train_roots"], "val", val_ratio=cfg["val_ratio"])
+    train_loader = DataLoader(train_set, batch_size=cfg["batch_size"], shuffle=True, drop_last=True,
+                              num_workers=cfg.get("workers", 4), pin_memory=device.type == "cuda",
+                              persistent_workers=cfg.get("workers", 4) > 0)
     val_loader = DataLoader(val_set, batch_size=1, shuffle=False)
-    print(f"train={len(train_set)} val={len(val_set)}")
+    print(f"train={len(train_set)} val={len(val_set)}", flush=True)
 
-    model = DCENet(n_iter=cfg["n_iter"]).to(device)
-    print(f"params={count_params(model)}")
-    criterion = TotalLoss(**cfg["loss"]).to(device)
-    opt = torch.optim.Adam(model.parameters(), lr=cfg["lr"], weight_decay=cfg.get("weight_decay", 1e-4))
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=cfg["epochs"], eta_min=cfg["lr"] * 0.01)
-    use_gt = cfg["loss"].get("w_l1", 0) > 0 or cfg["loss"].get("w_ssim", 0) > 0
+    model = build_model(cfg).to(device)
+    ema = copy.deepcopy(model).eval()
+    for p in ema.parameters():
+        p.requires_grad = False
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"params={n_params}", flush=True)
 
+    criterion = RestorationLoss(**cfg["loss"]).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], betas=(0.9, 0.99),
+                            weight_decay=cfg.get("weight_decay", 1e-4))
+    use_amp = device.type == "cuda" and cfg.get("amp", True)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+    lp = LPIPSMetric(device)
+
+    it, best = 0, -1e9
     log_path = os.path.join(out_dir, "log.csv")
-    best = -1
-    with open(log_path, "w", newline="") as f:
-        csv.writer(f).writerow(["epoch", "loss", "val_psnr", "val_ssim", "lr", "time"])
+    if args.resume:
+        ck = torch.load(args.resume, map_location="cpu", weights_only=False)
+        model.load_state_dict(ck["model"])
+        ema.load_state_dict(ck["ema"])
+        opt.load_state_dict(ck["opt"])
+        it, best = ck["iter"], ck.get("best", best)
+        print(f"resumed at iter {it}", flush=True)
+    else:
+        with open(log_path, "w", newline="") as f:
+            csv.writer(f).writerow(["iter", "loss", "val_psnr", "val_ssim", "val_lpips", "score", "lr", "sec"])
 
-    for epoch in range(1, cfg["epochs"] + 1):
-        t0 = time.time()
-        losses = []
-        pbar = tqdm(train_loader, desc=f"ep {epoch}", leave=False)
-        for low, high, _ in pbar:
-            low, high = low.to(device), high.to(device)
-            enh, A = model(low)
-            loss, parts = criterion(enh, low, A, high if use_gt else None)
-            opt.zero_grad()
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 0.1)
-            opt.step()
-            losses.append(loss.item())
-            pbar.set_postfix(loss=f"{loss.item():.4f}")
-        sched.step()
+    ema_decay = cfg.get("ema", 0.999)
+    t0, run_loss = time.time(), []
+    model.train()
+    while it < cfg["iters"]:
+        for low, high, _ in train_loader:
+            if it >= cfg["iters"]:
+                break
+            low, high = low.to(device, non_blocking=True), high.to(device, non_blocking=True)
+            for g in opt.param_groups:
+                g["lr"] = lr_at(it, cfg)
+            with torch.autocast("cuda", enabled=use_amp):
+                out, L = model(low)
+            loss, _ = criterion(out.float(), high, None if L is None else L.float())
+            opt.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 0.5)
+            scaler.step(opt)
+            scaler.update()
+            with torch.no_grad():
+                d = min(ema_decay, (1 + it) / (10 + it))
+                for pe, pm in zip(ema.parameters(), model.parameters()):
+                    pe.mul_(d).add_(pm.detach(), alpha=1 - d)
+                for be, bm in zip(ema.buffers(), model.buffers()):
+                    be.copy_(bm)
+            run_loss.append(loss.item())
+            it += 1
 
-        vp, vs = evaluate(model, val_loader, device)
-        dt = time.time() - t0
-        lr = opt.param_groups[0]["lr"]
-        print(f"ep {epoch:3d} loss {np.mean(losses):.4f} val PSNR {vp:.2f} SSIM {vs:.4f} ({dt:.0f}s)")
-        with open(log_path, "a", newline="") as f:
-            csv.writer(f).writerow([epoch, np.mean(losses), vp, vs, lr, dt])
+            if it % cfg.get("log_every", 200) == 0:
+                print(f"it {it} loss {np.mean(run_loss[-200:]):.4f} lr {lr_at(it, cfg):.2e} "
+                      f"({time.time() - t0:.0f}s)", flush=True)
 
-        state = {"model": model.state_dict(), "n_iter": cfg["n_iter"], "epoch": epoch, "cfg": cfg}
-        torch.save(state, os.path.join(out_dir, "last.pth"))
-        if vp > best:
-            best = vp
-            torch.save(state, os.path.join(out_dir, "best.pth"))
+            if it % cfg["val_every"] == 0 or it == cfg["iters"]:
+                vp, vs, vl = validate(ema, val_loader, device, lp)
+                score = vp - 20 * vl
+                dt = time.time() - t0
+                print(f"== it {it} val PSNR {vp:.2f} SSIM {vs:.4f} LPIPS {vl:.4f} score {score:.2f}", flush=True)
+                with open(log_path, "a", newline="") as f:
+                    csv.writer(f).writerow([it, np.mean(run_loss), vp, vs, vl, score, lr_at(it, cfg), dt])
+                run_loss = []
+                state = {"model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(),
+                         "iter": it, "best": max(best, score), "cfg": cfg}
+                torch.save(state, os.path.join(out_dir, "last.pth"))
+                if score > best:
+                    best = score
+                    torch.save({"ema": ema.state_dict(), "model": ema.state_dict(), "iter": it, "cfg": cfg,
+                                "val": {"psnr": vp, "ssim": vs, "lpips": vl}},
+                               os.path.join(out_dir, "best.pth"))
+                model.train()
 
-    print(f"done, best val PSNR {best:.2f} -> {out_dir}/best.pth")
+    print(f"done, best score {best:.2f} -> {out_dir}/best.pth", flush=True)
 
 
 if __name__ == "__main__":

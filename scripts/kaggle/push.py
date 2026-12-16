@@ -1,0 +1,110 @@
+"""Package the project and start a training run on Kaggle GPU.
+
+    python scripts/kaggle/push.py --runs configs/v2_lolv1.yaml
+    python scripts/kaggle/push.py --runs "configs/v2_lolv2.yaml iters=80000"
+    python scripts/kaggle/push.py --status
+    python scripts/kaggle/push.py --pull checkpoints
+
+Both the code dataset and the kernel are private.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+KAGGLE = os.path.join(ROOT, ".venv", "bin", "kaggle")
+CODE_SLUG = "xlaud-code"
+KERNEL_SLUG = "xlaud-train"
+DATA_SOURCES = ["soumikrakshit/lol-dataset", "tanhyml/lol-v2-dataset"]
+INCLUDE = ["train.py", "src", "configs", "weights"]
+
+
+def kaggle(*args, check=True):
+    print("$ kaggle", " ".join(args))
+    r = subprocess.run([KAGGLE, *args], capture_output=True, text=True)
+    print(r.stdout.strip(), r.stderr.strip())
+    if check and r.returncode != 0:
+        raise SystemExit(r.returncode)
+    return r
+
+
+def username():
+    r = subprocess.run([KAGGLE, "config", "view"], capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        if "username:" in line:
+            return line.split(":", 1)[1].strip()
+    raise SystemExit("kaggle username not found")
+
+
+def push_code(user, msg):
+    import lpips
+    stage = tempfile.mkdtemp(prefix="xlaud_code_")
+    arc = os.path.join(stage, "project.tar.gz")
+    with tarfile.open(arc, "w:gz") as tar:
+        for item in INCLUDE:
+            tar.add(os.path.join(ROOT, item), arcname=f"project/{item}",
+                    filter=lambda t: None if "__pycache__" in t.name else t)
+        tar.add(os.path.dirname(lpips.__file__), arcname="project/vendor/lpips",
+                filter=lambda t: None if "__pycache__" in t.name else t)
+    meta = {"title": CODE_SLUG, "id": f"{user}/{CODE_SLUG}", "licenses": [{"name": "other"}]}
+    with open(os.path.join(stage, "dataset-metadata.json"), "w") as f:
+        json.dump(meta, f)
+    exists = subprocess.run([KAGGLE, "datasets", "status", f"{user}/{CODE_SLUG}"],
+                            capture_output=True, text=True).returncode == 0
+    if exists:
+        kaggle("datasets", "version", "-p", stage, "-m", msg)
+    else:
+        kaggle("datasets", "create", "-p", stage)   # private by default
+    shutil.rmtree(stage)
+
+
+def push_kernel(user, runs):
+    stage = tempfile.mkdtemp(prefix="xlaud_kernel_")
+    with open(os.path.join(ROOT, "scripts", "kaggle", "kernel.py")) as f:
+        src = f.read()
+    parsed = [r.split() for r in runs]
+    src = src.replace("RUNS = []", f"RUNS = {json.dumps(parsed)}", 1)
+    with open(os.path.join(stage, "kernel.py"), "w") as f:
+        f.write(src)
+    meta = {
+        "id": f"{user}/{KERNEL_SLUG}", "title": KERNEL_SLUG, "code_file": "kernel.py",
+        "language": "python", "kernel_type": "script", "is_private": True,
+        "enable_gpu": True, "enable_internet": False,
+        "dataset_sources": [f"{user}/{CODE_SLUG}", *DATA_SOURCES],
+        "competition_sources": [], "kernel_sources": [],
+    }
+    with open(os.path.join(stage, "kernel-metadata.json"), "w") as f:
+        json.dump(meta, f, indent=1)
+    kaggle("kernels", "push", "-p", stage)
+    shutil.rmtree(stage)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--runs", nargs="*", default=[])
+    ap.add_argument("--msg", default="update")
+    ap.add_argument("--skip_code", action="store_true")
+    ap.add_argument("--status", action="store_true")
+    ap.add_argument("--pull", default=None, help="download kernel output into this folder")
+    args = ap.parse_args()
+    user = username()
+
+    if args.status:
+        kaggle("kernels", "status", f"{user}/{KERNEL_SLUG}", check=False)
+        return
+    if args.pull:
+        os.makedirs(args.pull, exist_ok=True)
+        kaggle("kernels", "output", f"{user}/{KERNEL_SLUG}", "-p", args.pull, "-o")
+        return
+    if not args.skip_code:
+        push_code(user, args.msg)
+    if args.runs:
+        push_kernel(user, args.runs)
+
+
+if __name__ == "__main__":
+    main()
