@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 KAGGLE = os.path.join(ROOT, ".venv", "bin", "kaggle")
@@ -40,11 +41,29 @@ def username():
     raise SystemExit("kaggle username not found")
 
 
-def push_code(user, msg):
+def wait_ready(user, timeout=1800):
+    """A new dataset version needs a few minutes of processing; a kernel
+    pushed before that silently mounts the previous version."""
+    t0 = time.time()
+    time.sleep(20)
+    while time.time() - t0 < timeout:
+        r = subprocess.run([KAGGLE, "datasets", "status", f"{user}/{CODE_SLUG}"], capture_output=True, text=True)
+        st = r.stdout.strip().lower()
+        print("dataset status:", st, flush=True)
+        if st == "ready":
+            return
+        time.sleep(30)
+    raise SystemExit("code dataset not ready, kernel not pushed")
+
+
+def push_code(user, msg, build_id):
     import lpips
     stage = tempfile.mkdtemp(prefix="xlaud_code_")
     arc = os.path.join(stage, "project.tar.gz")
+    with open(os.path.join(ROOT, "BUILD_ID"), "w") as f:
+        f.write(build_id)
     with tarfile.open(arc, "w:gz") as tar:
+        tar.add(os.path.join(ROOT, "BUILD_ID"), arcname="project/BUILD_ID")
         for item in INCLUDE:
             if not os.path.exists(os.path.join(ROOT, item)):
                 continue
@@ -62,14 +81,17 @@ def push_code(user, msg):
     else:
         kaggle("datasets", "create", "-p", stage)   # private by default
     shutil.rmtree(stage)
+    os.remove(os.path.join(ROOT, "BUILD_ID"))
+    wait_ready(user)
 
 
-def push_kernel(user, runs):
+def push_kernel(user, runs, build_id):
     stage = tempfile.mkdtemp(prefix="xlaud_kernel_")
     with open(os.path.join(ROOT, "scripts", "kaggle", "kernel.py")) as f:
         src = f.read()
     parsed = [r.split() for r in runs]
     src = src.replace("RUNS = []", f"RUNS = {json.dumps(parsed)}", 1)
+    src = src.replace('BUILD_ID = ""', f'BUILD_ID = "{build_id}"', 1)
     with open(os.path.join(stage, "kernel.py"), "w") as f:
         f.write(src)
     meta = {
@@ -102,10 +124,12 @@ def main():
         os.makedirs(args.pull, exist_ok=True)
         kaggle("kernels", "output", f"{user}/{KERNEL_SLUG}", "-p", args.pull, "-o")
         return
+    build_id = ""
     if not args.skip_code:
-        push_code(user, args.msg)
+        build_id = time.strftime("%Y%m%d-%H%M%S")
+        push_code(user, args.msg, build_id)
     if args.runs:
-        push_kernel(user, args.runs)
+        push_kernel(user, args.runs, build_id)
 
 
 if __name__ == "__main__":

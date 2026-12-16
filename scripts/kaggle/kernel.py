@@ -14,6 +14,7 @@ import sys
 
 RUNS = []      # e.g. [["configs/v2_lolv1.yaml", "iters=60000"]]
 EXTRA = {}
+BUILD_ID = ""   # code version this kernel expects, empty = do not check
 
 WORK = "/kaggle/working/project"
 
@@ -62,6 +63,10 @@ def main():
         shutil.rmtree(WORK)
     shutil.copytree(code, WORK)
     os.chdir(WORK)
+    found = open("BUILD_ID").read().strip() if os.path.exists("BUILD_ID") else ""
+    print(f"code build {found!r}, expected {BUILD_ID!r}", flush=True)
+    if BUILD_ID and found != BUILD_ID:
+        raise SystemExit("Kaggle mounted an old version of the code dataset, push again")
     sys.path.insert(0, os.path.join(WORK, "vendor"))
     os.environ["PYTHONPATH"] = os.path.join(WORK, "vendor") + os.pathsep + WORK
 
