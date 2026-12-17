@@ -74,3 +74,11 @@ def entropy(img):
     p = hist / hist.sum()
     p = p[p > 0]
     return float(-(p * np.log2(p)).sum())
+
+
+def psnr_gt_mean(pred, gt):
+    """PSNR after scaling the prediction so its mean brightness equals the
+    ground truth's. Removes the global brightness error (the "right" exposure
+    of the reference is not unique) and keeps color / structure / noise errors."""
+    k = gt.mean() / max(float(pred.mean()), 1e-6)
+    return psnr(np.clip(pred * k, 0, 1).astype(np.float32), gt)

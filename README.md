@@ -185,6 +185,7 @@ python evaluate.py --methods input gamma he clahe lime --save_images
 python evaluate.py --methods zerodce ours_A --ckpt checkpoints/zerodce/best.pth checkpoints/v2_lolv1_ft/best.pth --save_images
 python evaluate.py --methods ours_B --ckpt checkpoints/v2_lolv2/best.pth --data_root data/LOLv2_real --save_images
 python evaluate.py --methods lime ours_A --ckpt checkpoints/v2_lolv1_ft/best.pth --folder data/DICM --niqe
+python scripts/gt_mean.py --images results/images/LOL-test --gt data/LOL/eval15/high   # PSNR GT-mean
 
 # ablation, hình
 bash scripts/run_ablation.sh 8000
