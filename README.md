@@ -147,7 +147,6 @@ Model A cho màu nhạt hơn GT trên LOL eval15 (31.4 so với 46.2), nhưng tr
 - Cho người dùng điều khiển mức sáng / độ bão hòa đích (điều kiện hóa mạng theo độ sáng mong muốn), giải quyết tính không xác định của độ sáng.
 - Kiến trúc mạnh hơn (transformer như Retinexformer) hoặc mô hình khuếch tán để khôi phục chi tiết vùng cực tối.
 - Học trên dữ liệu RAW hoặc thêm ảnh ban đêm ngoài trời; lượng tử hóa để chạy trên điện thoại.
-- Khảo sát người xem (bộ ảnh mù đã chuẩn bị trong `results/user_study/`).
 
 ## Cấu trúc
 
@@ -163,7 +162,7 @@ src/qa.py                    contact sheet kiểm tra bằng mắt
 train.py / train_dce.py      huấn luyện (Retinex U-Net / Zero-DCE)
 evaluate.py                  đánh giá -> results/metrics.csv
 demo.py                      demo web (Gradio)
-scripts/                     chuẩn bị LOL-v2, ablation, hình, khảo sát người xem, chạy trên Kaggle
+scripts/                     chuẩn bị LOL-v2, ablation, hình, chạy trên Kaggle
 weights/                     VGG16 (perceptual loss), AlexNet (LPIPS) để chạy không cần internet
 ```
 
@@ -187,11 +186,9 @@ python evaluate.py --methods zerodce ours_A --ckpt checkpoints/zerodce/best.pth 
 python evaluate.py --methods ours_B --ckpt checkpoints/v2_lolv2/best.pth --data_root data/LOLv2_real --save_images
 python evaluate.py --methods lime ours_A --ckpt checkpoints/v2_lolv1_ft/best.pth --folder data/DICM --niqe
 
-# ablation, hình, khảo sát người xem
+# ablation, hình
 bash scripts/run_ablation.sh 8000
 python scripts/make_figures.py --methods input he lime zerodce ours_A --runs v2_lolv1 v2_lolv1_ft
-python scripts/make_user_study.py --methods lime zerodce ours_v1 ours_A_ft --img_root results/images/LOL-test --out results/user_study/lol
-python scripts/score_user_study.py --answers answers.csv --key results/user_study/lol/key.json
 
 # demo
 python demo.py
