@@ -12,3 +12,4 @@ data/raw/
 results/qa/
 resume/
 BUILD_ID
+results/*/images/

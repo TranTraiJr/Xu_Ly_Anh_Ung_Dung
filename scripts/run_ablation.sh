@@ -22,5 +22,9 @@ run no_color loss.w_angle=0 loss.w_chroma=0
 run no_aug   p_identity=0 exposure=null
 
 for n in full no_prior no_vgg no_color no_aug; do
-  $PY evaluate.py --methods abl2_$n --ckpt checkpoints/abl2_$n/best.pth --out results/ablation_v2 | grep dataset
+  $PY evaluate.py --methods abl2_$n --ckpt checkpoints/abl2_$n/best.pth --out results/ablation_v2 --save_images | grep dataset
 done
+# real photos: does the model leave already bright images alone?
+$PY evaluate.py --methods $(for n in full no_prior no_vgg no_color no_aug; do echo -n "abl2_$n "; done) \
+    --ckpt $(for n in full no_prior no_vgg no_color no_aug; do echo -n "checkpoints/abl2_$n/best.pth "; done) \
+    --folder data/DICM --niqe --save_images --out results/ablation_v2 | grep dataset

@@ -95,7 +95,24 @@ Ours B sáng hơn GT (0.46 so với 0.37) nhưng trên tập val của LOL-v2 Re
 
 DICM có nhiều ảnh vốn đã đủ sáng: Ours giữ nguyên độ sáng những ảnh này (TB 0.40), còn Zero-DCE đẩy lên 0.72 (cháy sáng). NIQE chỉ đo thống kê "độ tự nhiên", không phạt nhiễu màu nên HE/LIME vẫn có điểm tốt dù nhìn rất nhiễu (xem `results/qa/`).
 
-<!-- ABLATION -->
+### Ablation
+
+Mỗi cấu hình bỏ một thành phần, cùng ngân sách 8000 iteration trên LOL-v1, cùng GPU (Kaggle T4), 1 seed. Chạy lặp lại cấu hình đầy đủ trên máy khác (Mac, MPS) cho 21.32 dB so với 21.17 dB, nên chênh lệch dưới khoảng 0.15 dB xem như nhiễu.
+
+| Cấu hình | LOL PSNR ↑ | SSIM ↑ | LPIPS ↓ | Colorfulness (GT 46.2) | DICM NIQE ↓ | DICM: độ sáng ảnh vốn sáng (input 0.51) |
+|---|---|---|---|---|---|---|
+| Đầy đủ | 21.17 | 0.822 | 0.159 | 27.8 | 3.91 | 0.51 |
+| Bỏ Retinex prior (U-Net thuần) | 20.63 | 0.815 | 0.179 | 24.0 | 4.14 | 0.51 |
+| Bỏ VGG perceptual | 21.30 | 0.821 | 0.168 | 28.0 | 3.87 | – |
+| Bỏ loss màu (góc màu + sắc độ) | 20.87 | 0.821 | 0.167 | 25.2 | 3.87 | – |
+| Bỏ augmentation (cặp đồng nhất + phơi sáng) | 21.33 | 0.826 | 0.150 | 29.4 | 4.18 | 0.58 |
+
+- **Retinex prior** đóng góp nhiều nhất: bỏ đi giảm 0.54 dB, LPIPS tăng 0.020, ảnh nhạt màu hơn.
+- **Loss màu**: bỏ đi giảm 0.29 dB và độ rực màu (27.8 → 25.2).
+- **VGG**: PSNR gần như không đổi nhưng LPIPS tệ hơn (0.159 → 0.168), đúng vai trò của loss cảm nhận.
+- **Augmentation** không giúp trên LOL (ảnh test đều rất tối, chênh lệch nằm trong mức nhiễu) nhưng cần cho ảnh thật: không có nó, 25 ảnh DICM vốn đã sáng bị đẩy sáng 0.51 → 0.58 (10/25 ảnh vượt 0.6 so với 4/25), mất màu bầu trời (`results/figures/ablation_dicm.png`); NIQE 3.91 → 4.18.
+
+Hình: `results/figures/ablation_lol.png`, `ablation_dicm.png`, `training_curves_ablation.png`.
 
 ### Kiểm tra bằng mắt
 
@@ -112,7 +129,25 @@ Model A cho màu nhạt hơn GT trên LOL eval15 (31.4 so với 46.2), nhưng tr
 
 ## 4. Kết luận và hướng phát triển
 
-<!-- CONCLUSION -->
+**Kết luận**
+
+- Kết hợp prior Retinex (cổ điển, có ý nghĩa vật lý) với U-Net học phần dư cho kết quả tốt nhất trên cả ba bộ dữ liệu: LOL-v1 22.68 dB / LPIPS 0.124 (Zero-DCE 17.84 / 0.353), LOL-v2 Real SSIM 0.848, PSNR GT-mean 28.11 (baseline tốt nhất 23.17), DICM NIQE 3.66 (tốt nhất).
+- Khác các phương pháp cổ điển, mô hình khử nhiễu và giữ màu cùng lúc với tăng sáng, và không tăng sáng ảnh vốn đã đủ sáng.
+- Metric phải đi kèm kiểm tra bằng mắt: bản v1 có PSNR cao hơn mọi baseline nhưng nhìn kém nhất.
+
+**Hạn chế**
+
+- Màu nhạt hơn GT trên LOL eval15 (GT tập này rực hơn tập train); độ sáng cao hơn GT trên LOL-v2 test (GT tập này tối hơn tập train). Độ sáng / độ bão hòa "đúng" vốn không xác định duy nhất từ ảnh tối.
+- Vùng cực tối: chi tiết nhỏ (vân gỗ, hàng ghế xa) bị làm mượt vì thông tin gần như bị nhiễu che mất.
+- Ảnh đêm cực tối ngoài trời (DICM): Model B nâng sáng bầu trời và ám vàng xanh.
+- Ablation chỉ chạy 1 seed, ngân sách ngắn (8000 iteration).
+
+**Hướng phát triển**
+
+- Cho người dùng điều khiển mức sáng / độ bão hòa đích (điều kiện hóa mạng theo độ sáng mong muốn), giải quyết tính không xác định của độ sáng.
+- Kiến trúc mạnh hơn (transformer như Retinexformer) hoặc mô hình khuếch tán để khôi phục chi tiết vùng cực tối.
+- Học trên dữ liệu RAW hoặc thêm ảnh ban đêm ngoài trời; lượng tử hóa để chạy trên điện thoại.
+- Khảo sát người xem (bộ ảnh mù đã chuẩn bị trong `results/user_study/`).
 
 ## Cấu trúc
 
@@ -152,9 +187,11 @@ python evaluate.py --methods zerodce ours_A --ckpt checkpoints/zerodce/best.pth 
 python evaluate.py --methods ours_B --ckpt checkpoints/v2_lolv2/best.pth --data_root data/LOLv2_real --save_images
 python evaluate.py --methods lime ours_A --ckpt checkpoints/v2_lolv1_ft/best.pth --folder data/DICM --niqe
 
-# ablation, hình
+# ablation, hình, khảo sát người xem
 bash scripts/run_ablation.sh 8000
 python scripts/make_figures.py --methods input he lime zerodce ours_A --runs v2_lolv1 v2_lolv1_ft
+python scripts/make_user_study.py --methods lime zerodce ours_v1 ours_A_ft --img_root results/images/LOL-test --out results/user_study/lol
+python scripts/score_user_study.py --answers answers.csv --key results/user_study/lol/key.json
 
 # demo
 python demo.py
