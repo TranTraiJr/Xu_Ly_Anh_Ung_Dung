@@ -94,6 +94,13 @@ def augment(low, high, crop):
     return low, high
 
 
+def scale_chroma(img, k):
+    """Move every pixel away from (k > 1) or towards (k < 1) its gray value
+    while keeping the luminance."""
+    y = (img @ np.array([0.299, 0.587, 0.114], dtype=np.float32))[..., None]
+    return np.clip(y + k * (img - y), 0, 1).astype(np.float32)
+
+
 class PairDataset(Dataset):
     """Paired low/high images from one or more LOL-style roots.
 
@@ -101,7 +108,7 @@ class PairDataset(Dataset):
     """
 
     def __init__(self, roots, split="train", crop=256, val_ratio=0.1, seed=42,
-                 cache=False, repeat=1, p_identity=0.0, exposure=None):
+                 cache=False, repeat=1, p_identity=0.0, exposure=None, saturation=None):
         if isinstance(roots, str):
             roots = [roots]
         self.pairs = multi_pairs(roots, split, val_ratio, seed)
@@ -113,6 +120,9 @@ class PairDataset(Dataset):
         # exposure: (lo, hi) random gain on the low image.
         self.p_identity = p_identity if self.train else 0.0
         self.exposure = exposure if self.train else None
+        # saturation: (lo, hi) same random chroma gain on low and high, so the
+        # model sees scenes more / less colorful than the training set
+        self.saturation = saturation if self.train else None
         self.cache = {}
         if cache:
             for i, (lp, hp) in enumerate(self.pairs):
@@ -132,6 +142,9 @@ class PairDataset(Dataset):
             low, high = augment(low, high, self.crop)
         low = low.astype(np.float32) / 255.0
         high = high.astype(np.float32) / 255.0
+        if self.saturation is not None:
+            k = random.uniform(*self.saturation)
+            low, high = scale_chroma(low, k), scale_chroma(high, k)
         if self.train and random.random() < self.p_identity:
             low = high.copy()
         elif self.exposure is not None:

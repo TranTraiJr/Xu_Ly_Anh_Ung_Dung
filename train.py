@@ -107,7 +107,7 @@ def main():
 
     train_set = PairDataset(cfg["train_roots"], "train", crop=cfg["crop"], val_ratio=cfg["val_ratio"],
                             cache=cfg.get("cache", False), p_identity=cfg.get("p_identity", 0.0),
-                            exposure=cfg.get("exposure"))
+                            exposure=cfg.get("exposure"), saturation=cfg.get("saturation"))
     val_set = PairDataset(cfg["train_roots"], "val", val_ratio=cfg["val_ratio"])
     train_loader = DataLoader(train_set, batch_size=cfg["batch_size"], shuffle=True, drop_last=True,
                               num_workers=cfg.get("workers", 4), pin_memory=False,
@@ -116,6 +116,11 @@ def main():
     print(f"train={len(train_set)} val={len(val_set)}", flush=True)
 
     model = build_model(cfg).to(device)
+    if cfg.get("init"):
+        # fine-tuning: start from trained weights (EMA copy), fresh optimizer
+        ck = torch.load(cfg["init"], map_location="cpu", weights_only=False)
+        model.load_state_dict(ck.get("ema", ck["model"]))
+        print(f"init from {cfg['init']} (iter {ck.get('iter')})", flush=True)
     ema = copy.deepcopy(model).eval()
     for p in ema.parameters():
         p.requires_grad = False
