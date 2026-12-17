@@ -10,7 +10,7 @@ train_roots: [data/LOLv2_real, data/LOLv2_syn]
 val_ratio: 0.1
 crop: 256
 batch_size: 8
-iters: 80000
+iters: 40000
 lr: 0.0002
 lr_min: 0.000001
 warmup: 1000
@@ -19,8 +19,8 @@ ema: 0.999
 val_every: 2000
 log_every: 200
 amp: true
-cache: true
-workers: 4
+cache: false
+workers: 2
 seed: 42
 p_identity: 0.1
 exposure: [0.6, 1.5]

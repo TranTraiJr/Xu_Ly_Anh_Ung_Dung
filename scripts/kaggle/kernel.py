@@ -92,8 +92,23 @@ def main():
             extra = ["--resume", a.split("=", 1)[1]]
         cmd = [sys.executable, "train.py", "--config", cfg, *extra,
                "--set", "out_dir=/kaggle/working/checkpoints", *sets]
-        print(">>", " ".join(cmd), flush=True)
-        subprocess.run(cmd, check=True)
+        env = dict(os.environ, MALLOC_ARENA_MAX="2")
+        name = next((a.split("=", 1)[1] for a in sets if a.startswith("name=")), None)
+        if name is None:
+            import yaml
+            name = yaml.safe_load(open(cfg))["name"]
+        last = f"/kaggle/working/checkpoints/{name}/last.pth"
+        for attempt in range(4):
+            print(">>", " ".join(cmd), flush=True)
+            r = subprocess.run(cmd, env=env)
+            if r.returncode == 0:
+                break
+            print(f"run failed with code {r.returncode}", flush=True)
+            if not os.path.exists(last):
+                raise SystemExit(r.returncode)
+            # restart from the last checkpoint of this session
+            cmd = [sys.executable, "train.py", "--config", cfg, "--resume", last,
+                   "--set", "out_dir=/kaggle/working/checkpoints", *sets]
 
     shutil.rmtree(WORK, ignore_errors=True)
 

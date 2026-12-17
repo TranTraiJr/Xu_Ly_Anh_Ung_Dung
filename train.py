@@ -110,7 +110,7 @@ def main():
                             exposure=cfg.get("exposure"))
     val_set = PairDataset(cfg["train_roots"], "val", val_ratio=cfg["val_ratio"])
     train_loader = DataLoader(train_set, batch_size=cfg["batch_size"], shuffle=True, drop_last=True,
-                              num_workers=cfg.get("workers", 4), pin_memory=device.type == "cuda",
+                              num_workers=cfg.get("workers", 4), pin_memory=False,
                               persistent_workers=cfg.get("workers", 4) > 0)
     val_loader = DataLoader(val_set, batch_size=1, shuffle=False)
     print(f"train={len(train_set)} val={len(val_set)}", flush=True)
@@ -124,7 +124,10 @@ def main():
 
     criterion = RestorationLoss(**cfg["loss"]).to(device)
     # use every GPU for the forward pass (Kaggle gives 2x T4)
-    fwd = torch.nn.DataParallel(model) if device.type == "cuda" and torch.cuda.device_count() > 1 else model
+    # DataParallel gave no speed-up on 2x T4 and host memory kept growing with it,
+    # so it is off unless asked for
+    multi = cfg.get("data_parallel", False) and device.type == "cuda" and torch.cuda.device_count() > 1
+    fwd = torch.nn.DataParallel(model) if multi else model
     if fwd is not model:
         print(f"DataParallel on {torch.cuda.device_count()} GPUs", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], betas=(0.9, 0.99),
