@@ -85,7 +85,7 @@ def push_code(user, msg, build_id):
     wait_ready(user)
 
 
-def push_kernel(user, runs, build_id):
+def push_kernel(user, runs, build_id, slug=KERNEL_SLUG):
     stage = tempfile.mkdtemp(prefix="xlaud_kernel_")
     with open(os.path.join(ROOT, "scripts", "kaggle", "kernel.py")) as f:
         src = f.read()
@@ -95,7 +95,7 @@ def push_kernel(user, runs, build_id):
     with open(os.path.join(stage, "kernel.py"), "w") as f:
         f.write(src)
     meta = {
-        "id": f"{user}/{KERNEL_SLUG}", "title": KERNEL_SLUG, "code_file": "kernel.py",
+        "id": f"{user}/{slug}", "title": slug, "code_file": "kernel.py",
         "language": "python", "kernel_type": "script", "is_private": True,
         "enable_gpu": True, "enable_internet": False,
         "dataset_sources": [f"{user}/{CODE_SLUG}", *DATA_SOURCES],
@@ -114,22 +114,23 @@ def main():
     ap.add_argument("--skip_code", action="store_true")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--pull", default=None, help="download kernel output into this folder")
+    ap.add_argument("--kernel", default=KERNEL_SLUG, help="kernel name, a second one runs in parallel")
     args = ap.parse_args()
     user = username()
 
     if args.status:
-        kaggle("kernels", "status", f"{user}/{KERNEL_SLUG}", check=False)
+        kaggle("kernels", "status", f"{user}/{args.kernel}", check=False)
         return
     if args.pull:
         os.makedirs(args.pull, exist_ok=True)
-        kaggle("kernels", "output", f"{user}/{KERNEL_SLUG}", "-p", args.pull, "-o")
+        kaggle("kernels", "output", f"{user}/{args.kernel}", "-p", args.pull, "-o")
         return
     build_id = ""
     if not args.skip_code:
         build_id = time.strftime("%Y%m%d-%H%M%S")
         push_code(user, args.msg, build_id)
     if args.runs:
-        push_kernel(user, args.runs, build_id)
+        push_kernel(user, args.runs, build_id, args.kernel)
 
 
 if __name__ == "__main__":

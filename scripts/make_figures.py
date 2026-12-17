@@ -31,16 +31,23 @@ def comparison_grid(img_root, methods, gt_dir, names, out_path):
 
 
 def training_curves(ckpt_dir, runs, out_path):
-    fig, axes = plt.subplots(1, 2, figsize=(10, 3.5))
+    """Loss and validation curves; works with epoch logs (Zero-DCE) and
+    iteration logs (Retinex U-Net)."""
+    fig, axes = plt.subplots(1, 3, figsize=(14, 3.5))
     for run in runs:
         p = os.path.join(ckpt_dir, run, "log.csv")
         if not os.path.exists(p):
             continue
         df = pd.read_csv(p)
-        axes[0].plot(df["epoch"], df["loss"], label=run)
-        axes[1].plot(df["epoch"], df["val_psnr"], label=run)
-    axes[0].set_title("Training loss"), axes[0].set_xlabel("epoch")
-    axes[1].set_title("Validation PSNR (dB)"), axes[1].set_xlabel("epoch")
+        x = "iter" if "iter" in df else "epoch"
+        axes[0].plot(df[x], df["loss"], label=run)
+        axes[1].plot(df[x], df["val_psnr"], label=run)
+        if "val_lpips" in df:
+            axes[2].plot(df[x], df["val_lpips"], label=run)
+        axes[0].set_xlabel(x), axes[1].set_xlabel(x), axes[2].set_xlabel(x)
+    axes[0].set_title("Training loss")
+    axes[1].set_title("Validation PSNR (dB)")
+    axes[2].set_title("Validation LPIPS")
     for a in axes:
         a.grid(alpha=0.3)
         a.legend()
